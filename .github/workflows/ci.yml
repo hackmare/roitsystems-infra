@@ -57,6 +57,21 @@ jobs:
       - name: Test the deploy gate
         run: scripts/test-deploy-gate.sh
 
+  caddy:
+    # The Caddyfile validates against the pinned Caddy image, and Vector Weather's "being
+    # refreshed" fallback behaves as written, with the other sites unchanged
+    # (scripts/test-caddy-vw-refreshing.sh, throwaway containers only).
+    name: caddy
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: caddy validate + the Vector Weather fallback
+        run: scripts/test-caddy-vw-refreshing.sh
+
   node:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
