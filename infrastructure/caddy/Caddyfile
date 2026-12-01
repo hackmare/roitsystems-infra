@@ -40,8 +40,9 @@
 # - After that, or when the frontend's nginx answers 502/503/504 itself because the backend is
 #   down (nginx's own error pages are text/html; the backend's own 502/503s are JSON and are
 #   passed through untouched, with their detail), vw_refreshing answers instead:
-#   /api/* → 503 {"status":"refreshing"} with Retry-After: 10; pages → a small page that
-#   reloads every 15 s (vw-refreshing/index.html, in this folder's mount).
+#   /api/* → 503 {"status":"refreshing"} with Retry-After: 10; app files (/assets/*, *.js, *.css…)
+#   → a bare 503; pages → a small page that reloads every 15 s (vw-refreshing/index.html, in this
+#   folder's mount).
 (vw_upstream_hold) {
   lb_try_duration 20s
   lb_try_interval 1s
@@ -54,6 +55,13 @@
   handle /api/* {
     header Content-Type application/json
     respond `{"status":"refreshing"}` 503
+  }
+  # Scripts, styles and other app files get a bare 503, never the HTML page: an open app that
+  # lazy-loads a chunk mid-outage must not receive HTML as JavaScript, and nothing (browser,
+  # Cloudflare) may keep it (no-store above).
+  @vw_app_files path /assets/* *.js *.mjs *.css *.map *.webmanifest
+  handle @vw_app_files {
+    respond 503
   }
   handle {
     root * /etc/caddy/vw-refreshing
