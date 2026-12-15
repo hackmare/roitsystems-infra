@@ -78,6 +78,13 @@ check "down: the page has Morgane's wording" "grep -q 'Vector Weather Service is
 check "down: the page reloads every 15 s" "grep -q '<meta http-equiv=\"refresh\" content=\"15\">' '$W/b'"
 check "down: the page is text/html" "grep -qi '^content-type: text/html' '$W/h'"
 check "down: X-Frame-Options kept on the page" "grep -qi '^x-frame-options: DENY' '$W/h'"
+for f in /assets/index-abc123.js /assets/index-abc123.css /sw.js; do
+  r=$(get vectorweather.ca "$f"); code=${r% *}
+  check "down: app file $f is a bare 503 (got $code)" "[ '$code' = 503 ] && [ ! -s '$W/b' ]"
+  check "down: app file $f not cached, Retry-After: 10" "grep -qi '^cache-control: no-store' '$W/h' && grep -qi '^retry-after: 10' '$W/h'"
+done
+r=$(get vectorweather.ca /api/tiles/style.json.map); code=${r% *}
+check "down: /api/* wins over the file-extension match (got $code)" "[ '$code' = 503 ] && [ \"\$(cat '$W/b')\" = '{\"status\":\"refreshing\"}' ]"
 r=$(get old.example.test /api/forecast); code=${r% *}
 check "down: old host /api/* is the JSON fallback (got $code)" "[ '$code' = 503 ] && grep -q refreshing '$W/b'"
 r=$(get old.example.test /page); code=${r% *}
