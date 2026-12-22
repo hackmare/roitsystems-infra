@@ -44,7 +44,7 @@ services:
     logging: *journald
     # Exact version and digest (as Caddy's, above): NATS carries Vector Weather's messages too,
     # so an update restarts it under both. Dependabot proposes updates; deploy with Morgane's go.
-    image: nats:2.15.3@sha256:4b83414183aa5fb87cd164962c47eaffd214e84668dc4fa4f1d4c44a3e765ee8
+    image: nats:2.15.4@sha256:a12897667ebef56d372cf2d3cc18bdea3491c1af362e641e28668f71e83fe23d
     restart: unless-stopped
     command: ["-c", "/etc/nats/nats.conf"]
     # nats.conf holds no secrets: each user's password is an environment
