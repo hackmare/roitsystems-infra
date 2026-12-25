@@ -65,7 +65,34 @@ contact-inbox-notification-service:corporate-network/contact-inbox/notification-
 contact-inbox-worker:corporate-network/contact-inbox/worker
 image-converter-api:corporate-network/image-converter/api
 image-converter-imagemagick-service:corporate-network/image-converter/imagemagick-service"
+# Before any smoke test: no compose service may ask for more than an ordinary container (da 12-24; ci/run and the
+# compose files come from the PR, so this is a guard against accidents, the slot's rootless Docker is the boundary).
+compose_guard() {
+  local f fail=0
+  for f in $(git ls-files '*docker-compose.yml'); do
+    docker compose --project-directory "$(dirname "$f")" -f "$f" --env-file .env.example config --format json 2>/dev/null \
+      | python3 -I -c '
+import json, sys
+name = sys.argv[1]
+bad = []
+for svc, s in (json.load(sys.stdin).get("services") or {}).items():
+    if s.get("privileged"): bad.append(f"{svc}: privileged")
+    if str(s.get("network_mode", "")).startswith(("host", "container:", "service:")) or s.get("pid") == "host" or s.get("ipc") == "host":
+        bad.append(f"{svc}: host/shared namespace")
+    if s.get("cap_add"): bad.append(f"{svc}: cap_add {s['cap_add']}")
+    if s.get("devices"): bad.append(f"{svc}: devices")
+    for v in s.get("volumes") or []:
+        src = str(v.get("source", "")) if isinstance(v, dict) else str(v).split(":")[0]
+        if "docker.sock" in src or src.startswith("/var/run") or src.startswith("/run"): bad.append(f"{svc}: volume {src}")
+for b in bad: print(f"REFUSED {name}: {b}")
+sys.exit(1 if bad else 0)' "$f" || fail=1
+  done
+  [ "$fail" = 0 ] || { echo "compose guard: refused (see above); no smoke test runs"; return 1; }
+  echo "compose guard: ok"
+}
+
 job_node() {
+  compose_guard || return 1
   local line name dir base fail=0 sha
   sha=$(git rev-parse --short=12 HEAD)
   while IFS=: read -r name dir; do
