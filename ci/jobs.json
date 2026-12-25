@@ -1,0 +1,71 @@
+{
+  "_about": "What the CI box's poller runs for this repository (anchor-weather docs/CI_POLLER.md, stage 2). Each job is `ci/run <id>`. Read from the PR's base commit, never the PR itself; a PR from a fork is never run.",
+  "schema": 1,
+  "jobs": [
+    {
+      "id": "compose",
+      "name": "compose config",
+      "timeout_minutes": 5,
+      "when": [
+        "pr",
+        "main"
+      ],
+      "paths": [
+        "**"
+      ],
+      "cpus": 1
+    },
+    {
+      "id": "deploy-gate",
+      "name": "deploy gate",
+      "timeout_minutes": 5,
+      "when": [
+        "pr",
+        "main"
+      ],
+      "paths": [
+        "**"
+      ],
+      "cpus": 1
+    },
+    {
+      "id": "caddy",
+      "name": "caddy",
+      "timeout_minutes": 8,
+      "when": [
+        "pr",
+        "main"
+      ],
+      "paths": [
+        "**"
+      ],
+      "cpus": 1
+    },
+    {
+      "id": "node",
+      "name": "node services",
+      "timeout_minutes": 40,
+      "when": [
+        "pr",
+        "main"
+      ],
+      "paths": [
+        "**"
+      ],
+      "cpus": 1
+    },
+    {
+      "id": "shellcheck",
+      "name": "ShellCheck",
+      "timeout_minutes": 5,
+      "when": [
+        "pr",
+        "main"
+      ],
+      "paths": [
+        "**"
+      ],
+      "cpus": 1
+    }
+  ]
+}

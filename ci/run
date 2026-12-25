@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# ci/run <job>: every CI job of this repository, as one command (anchor-weather #1334 v2, stage 2: no GitHub Actions).
+#
+# The CI box's poller runs it (ci/jobs.json, read from the PR's base commit, says when); by hand from the repository
+# root it runs the same way: `ci/run <job>`. `ci/run list` prints the jobs. Fork pull requests are never run.
+# No secrets: a job gets a copy of the commit and the network, nothing else.
+#
+# Environment (optional):
+#   CI_TMP   a private scratch folder for this job (default: a new mktemp -d, removed at the end).
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+cd "$ROOT"
+fail() { echo "ERROR: $*"; exit 1; }
+OWN_TMP=""
+cleanup() { local status=$?; if [ -n "$OWN_TMP" ]; then rm -rf "$OWN_TMP" 2>/dev/null || true; fi; exit "$status"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+setup_tmp() {
+  if [ -n "${CI_TMP:-}" ]; then mkdir -p "$CI_TMP"; else CI_TMP=$(mktemp -d); OWN_TMP=$CI_TMP; fi
+  CI_TMP=$(cd -P "$CI_TMP" && pwd -P)
+  chmod 700 "$CI_TMP"
+}
+
+# Python 3.12 from the box (as HordeService's ci/run), in a fresh virtualenv under CI_TMP.
+py_env() {
+  local py c
+  for c in python3.12 python3; do
+    if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'; then py=$c; break; fi
+  done
+  [ -n "${py:-}" ] || fail "no Python 3.12"
+  "$py" -m venv "$CI_TMP/venv"
+  export HOME="$CI_TMP/home" PIP_DISABLE_PIP_VERSION_CHECK=1 PATH="$CI_TMP/venv/bin:$PATH"
+  mkdir -p "$HOME"
+}
+
+job_compose() {
+  # DEPLOY.md's gate 2: every compose file parses, and every variable it uses is in .env.example (no secrets).
+  docker compose version
+  local f d out fail=0
+  for f in $(git ls-files '*docker-compose.yml'); do
+    d=$(dirname "$f")
+    if ! out=$(docker compose --project-directory "$d" -f "$f" --env-file .env.example config --quiet 2>&1); then
+      echo "FAIL $f: docker compose config failed"; echo "$out"; fail=1; continue
+    fi
+    if grep -q 'variable is not set' <<<"$out"; then
+      echo "FAIL $f: uses variables .env.example doesn't list"; grep 'variable is not set' <<<"$out"; fail=1
+    else
+      echo "ok  $f"
+    fi
+  done
+  return $fail
+}
+
+job_deploy_gate() { scripts/test-deploy-gate.sh; }
+
+job_caddy() { scripts/test-caddy-vw-refreshing.sh; }
+
+# The Node services, one after another (the hosted workflow's matrix): install, build or syntax check, tests, the
+# image (never pushed) and its smoke test. npm runs inside the service's own Dockerfile base image.
+SERVICES="anchor-weather-notifications:corporate-network/anchor-weather-notifications
+contact-inbox-api:corporate-network/contact-inbox/api
+contact-inbox-notification-service:corporate-network/contact-inbox/notification-service
+contact-inbox-worker:corporate-network/contact-inbox/worker
+image-converter-api:corporate-network/image-converter/api
+image-converter-imagemagick-service:corporate-network/image-converter/imagemagick-service"
+job_node() {
+  local line name dir base fail=0 sha
+  sha=$(git rev-parse --short=12 HEAD)
+  while IFS=: read -r name dir; do
+    echo "== $name ($dir)"
+    base=$(sed -n -E 's/^FROM (node:[^ ]+).*/\1/p' "$dir/Dockerfile" | head -n 1)
+    [ -n "$base" ] || { echo "FAIL $name: no FROM node:<tag> in $dir/Dockerfile"; fail=1; continue; }
+    if ! docker run --rm -v "$ROOT/$dir:/w" -w /w -e HOME=/tmp/home -e npm_config_cache=/tmp/npm-cache "$base" sh -euc '
+        if [ -f package-lock.json ]; then npm ci --no-audit --no-fund
+        else echo "warning: no package-lock.json: npm install, not reproducible"; npm install --no-audit --no-fund --package-lock=false; fi
+        if node -e "process.exit(require(\"./package.json\").scripts?.build ? 0 : 1)"; then npm run build
+        else for f in $(node -e "const p=require(\"./package.json\"); console.log(p.main || \"index.js\")"); do node --check "$f"; done; fi
+        if node -e "const t=require(\"./package.json\").scripts?.test||\"\"; process.exit(t && !/No automated tests/.test(t) ? 0 : 1)"; then npm test
+        else echo "notice: no tests yet"; fi'; then
+      echo "FAIL $name: install/build/test"; fail=1; continue
+    fi
+    docker build -q -t "ci/$name:$sha" "$dir" || { echo "FAIL $name: image build"; fail=1; continue; }
+    if [ -x scripts/smoke/run.sh ] && scripts/smoke/run.sh --list | grep -qx "$name"; then
+      IMAGE="ci/$name:$sha" NAME=$name scripts/smoke/run.sh "$name" || { echo "FAIL $name: smoke"; fail=1; }
+    fi
+    docker image rm -f "ci/$name:$sha" >/dev/null 2>&1 || true
+  done <<<"$SERVICES"
+  return $fail
+}
+
+job_shellcheck() {
+  py_env
+  python -m pip install -q shellcheck-py==0.11.0.1
+  shellcheck --version
+  git ls-files -z '*.sh' | xargs -0 shellcheck --severity=error
+}
+
+JOBS="compose deploy-gate caddy node shellcheck"
+job=${1:-}
+case "$job" in
+  list) for j in $JOBS; do echo "$j"; done; exit 0 ;;
+  compose) ;;
+  deploy-gate) ;;
+  caddy) ;;
+  node) ;;
+  shellcheck) ;;
+  *) echo "unknown job: $job (ci/run list)" >&2; exit 2 ;;
+esac
+setup_tmp
+"job_${job//-/_}"
